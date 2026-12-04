@@ -27,4 +27,55 @@ public class Prescription
     public string? Instructions { get; set; }
     public DateTime? DispensedAtUtc { get; set; }
     public Guid? DispensedByPharmacyUserId { get; set; }
+
+    public void EnsureEditableDraft() => PrescriptionState.For(Status).EnsureEditable(this);
+
+    public void EnsureDeletableDraft() => PrescriptionState.For(Status).EnsureDeletable();
+
+    public void EnsureIssuableDraft() => PrescriptionState.For(Status).EnsureIssuable(this);
+
+    public void Issue() => PrescriptionState.For(Status).Issue(this);
+
+    public void EnsureDispensable() => PrescriptionState.For(Status).EnsureDispensable();
+
+    public void CompleteIfDispensed() => PrescriptionState.For(Status).CompleteIfDispensed(this);
+
+    public Prescription DuplicateDraft(DateTime createdAtUtc)
+    {
+        PrescriptionState.For(Status).EnsureDuplicable(this);
+        if (Items.Count == 0)
+            throw new InvalidOperationException("Prescripția trebuie să conțină cel puțin un medicament.");
+
+        var copy = new Prescription
+        {
+            Id = Guid.NewGuid(),
+            PatientUserId = PatientUserId,
+            DoctorUserId = DoctorUserId,
+            Diagnosis = Diagnosis,
+            GeneralNotes = GeneralNotes,
+            ValidUntilUtc = ValidUntilUtc,
+            CreatedAtUtc = createdAtUtc,
+            Status = "Draft"
+        };
+
+        foreach (var item in Items)
+        {
+            copy.Items.Add(new PrescriptionItem
+            {
+                Id = Guid.NewGuid(),
+                PrescriptionId = copy.Id,
+                Prescription = copy,
+                MedicationName = item.MedicationName,
+                Form = item.Form,
+                Dosage = item.Dosage,
+                Frequency = item.Frequency,
+                DurationDays = item.DurationDays,
+                Quantity = item.Quantity,
+                Instructions = item.Instructions,
+                Warnings = item.Warnings
+            });
+        }
+
+        return copy;
+    }
 }

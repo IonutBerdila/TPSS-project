@@ -6,7 +6,6 @@ using MedicalRecords.Application.Consent;
 using MedicalRecords.Application.Entries;
 using MedicalRecords.Application.Prescriptions;
 using MedicalRecords.Application.Records;
-using MedicalRecords.Infrastructure.Consent;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -15,7 +14,7 @@ namespace MedicalRecords.Infrastructure.AiSummary;
 /// <summary>
 /// Orchestrează generarea rezumatului medical AI:
 /// verifică consimțământul, colectează doar datele clinice necesare,
-/// construiește promptul, apelează OpenAI, parsează răspunsul și înregistrează auditul.
+/// construiește promptul, apelează furnizorul, parsează răspunsul și înregistrează auditul.
 /// </summary>
 public class AiSummaryService : IAiSummaryService
 {
@@ -25,6 +24,9 @@ public class AiSummaryService : IAiSummaryService
         "Nu reprezintă un diagnostic, o recomandare de tratament sau o decizie clinică și nu înlocuiește " +
         "evaluarea și judecata medicului.";
 
+    private const string DemoDisclaimerText =
+        "Rezultat demonstrativ fix, fără analiză clinică.";
+
     private static readonly IReadOnlyDictionary<string, string> EntryTypeLabels = new Dictionary<string, string>
     {
         ["Diagnosis"] = "Diagnostic",
@@ -33,7 +35,7 @@ public class AiSummaryService : IAiSummaryService
         ["LabResult"] = "Rezultat laborator"
     };
 
-    private readonly IConsentService _consentService;
+    private readonly IDoctorPatientAccess _patientAccess;
     private readonly IMedicalRecordService _recordService;
     private readonly IMedicalEntryService _entryService;
     private readonly IPrescriptionService _prescriptionService;
@@ -43,7 +45,7 @@ public class AiSummaryService : IAiSummaryService
     private readonly ILogger<AiSummaryService> _logger;
 
     public AiSummaryService(
-        IConsentService consentService,
+        IDoctorPatientAccess patientAccess,
         IMedicalRecordService recordService,
         IMedicalEntryService entryService,
         IPrescriptionService prescriptionService,
@@ -52,7 +54,7 @@ public class AiSummaryService : IAiSummaryService
         IOptions<AiSummaryOptions> options,
         ILogger<AiSummaryService> logger)
     {
-        _consentService = consentService;
+        _patientAccess = patientAccess;
         _recordService = recordService;
         _entryService = entryService;
         _prescriptionService = prescriptionService;
@@ -64,22 +66,15 @@ public class AiSummaryService : IAiSummaryService
 
     public async Task<AiSummaryDto> GenerateForPatientAsync(Guid doctorUserId, Guid patientUserId, CancellationToken cancellationToken = default)
     {
-        // 1. Funcția trebuie să fie activată și configurată.
+        // 1. Verificăm aprobarea medicului și consimțământul pacientului.
+        await _patientAccess.EnsureAsync(doctorUserId, patientUserId);
+
+        // 2. Funcția trebuie să fie activată și furnizorul configurat.
         if (!_options.Enabled)
         {
             throw new AiSummaryUnavailableException("Funcția de rezumat AI este dezactivată.");
         }
-        if (string.IsNullOrWhiteSpace(_options.ApiKey))
-        {
-            throw new AiSummaryUnavailableException("Cheia API OpenAI nu este configurată.");
-        }
-
-        // 2. Verificarea consimțământului – același tipar folosit de celelalte servicii.
-        var hasAccess = await _consentService.HasActiveAccessAsync(patientUserId, doctorUserId);
-        if (!hasAccess)
-        {
-            throw new ConsentDeniedException();
-        }
+        _aiClient.EnsureConfigured();
 
         // 3. Colectăm datele pacientului (serviciile revalidează la rândul lor consimțământul).
         var record = await _recordService.GetPatientRecordForDoctorAsync(doctorUserId, patientUserId);
@@ -102,7 +97,8 @@ public class AiSummaryService : IAiSummaryService
             prescriptions.Take(maxItems).ToList());
 
         // 5. Apelăm modelul.
-        var raw = await _aiClient.CompleteAsync(systemPrompt, userPrompt, cancellationToken);
+        var raw = await _aiClient.CompleteAsync(
+            AiCompletionPurpose.ClinicianSummary, systemPrompt, userPrompt, cancellationToken);
         var (summaryText, attentionPoints) = ParseModelOutput(raw);
 
         // 6. Audit – acces sensibil la datele pacientului.
@@ -114,16 +110,16 @@ public class AiSummaryService : IAiSummaryService
             ActorRole = "Doctor",
             PatientUserId = patientUserId,
             EntityType = "AiSummary",
-            MetadataJson = JsonSerializer.Serialize(new { model = _options.Model })
+            MetadataJson = JsonSerializer.Serialize(new { model = _aiClient.Model })
         });
 
         return new AiSummaryDto
         {
             GeneratedAtUtc = DateTime.UtcNow,
-            Model = string.IsNullOrWhiteSpace(_options.Model) ? "gpt-4o-mini" : _options.Model,
+            Model = _aiClient.Model,
             SummaryText = summaryText,
             AttentionPoints = attentionPoints,
-            Disclaimer = DisclaimerText
+            Disclaimer = _options.Provider == AiCompletionProvider.Demo ? DemoDisclaimerText : DisclaimerText
         };
     }
 
@@ -251,9 +247,9 @@ public class AiSummaryService : IAiSummaryService
 
             return (summary.Trim(), points);
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            _logger.LogWarning(ex, "Răspunsul AI nu a putut fi parsat ca JSON; se folosește textul brut.");
+            _logger.LogWarning("Răspunsul AI nu a putut fi parsat ca JSON; se folosește textul brut.");
             return (raw.Trim(), Array.Empty<string>());
         }
     }

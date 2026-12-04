@@ -1,7 +1,6 @@
 using MedicalRecords.Application.Entries;
 using MedicalRecords.Domain.Entities;
 using MedicalRecords.Infrastructure.Auth;
-using MedicalRecords.Infrastructure.Consent;
 using MedicalRecords.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using MedicalRecords.Application.Consent;
@@ -13,12 +12,12 @@ public class MedicalEntryService : IMedicalEntryService
     private static readonly string[] AllowedTypes = ["Diagnosis", "Visit", "Note", "LabResult"];
 
     private readonly AppDbContext _db;
-    private readonly IConsentService _consentService;
+    private readonly IDoctorPatientAccess _doctorPatientAccess;
 
-    public MedicalEntryService(AppDbContext db, IConsentService consentService)
+    public MedicalEntryService(AppDbContext db, IDoctorPatientAccess doctorPatientAccess)
     {
         _db = db;
-        _consentService = consentService;
+        _doctorPatientAccess = doctorPatientAccess;
     }
 
     public async Task<IReadOnlyList<MedicalEntryDto>> GetMyEntriesAsync(Guid patientUserId)
@@ -43,20 +42,16 @@ public class MedicalEntryService : IMedicalEntryService
 
     public async Task<IReadOnlyList<MedicalEntryDto>> GetEntriesForPatientAsync(Guid doctorUserId, Guid patientUserId)
     {
-        var hasAccess = await _consentService.HasActiveAccessAsync(patientUserId, doctorUserId);
-        if (!hasAccess)
-            throw new ConsentDeniedException();
+        await _doctorPatientAccess.EnsureAsync(doctorUserId, patientUserId);
         return await GetMyEntriesAsync(patientUserId);
     }
 
     public async Task<MedicalEntryDto> AddEntryForPatientAsync(Guid doctorUserId, Guid patientUserId, CreateMedicalEntryRequest req)
     {
+        await _doctorPatientAccess.EnsureAsync(doctorUserId, patientUserId);
+
         if (!AllowedTypes.Contains(req.Type))
             throw new AuthValidationException($"Type must be one of: {string.Join(", ", AllowedTypes)}.");
-
-        var hasAccess = await _consentService.HasActiveAccessAsync(patientUserId, doctorUserId);
-        if (!hasAccess)
-            throw new ConsentDeniedException();
 
         var record = await _db.MedicalRecords.FirstOrDefaultAsync(r => r.PatientUserId == patientUserId);
         if (record == null)

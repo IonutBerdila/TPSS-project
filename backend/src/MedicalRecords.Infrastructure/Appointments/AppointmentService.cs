@@ -9,6 +9,7 @@ namespace MedicalRecords.Infrastructure.Appointments;
 
 public class AppointmentService : IAppointmentService
 {
+    private static readonly DirectorySlotPolicy DirectoryPolicy = new();
     private readonly AppDbContext _db;
     private readonly IAuditService _audit;
 
@@ -295,30 +296,11 @@ public class AppointmentService : IAppointmentService
             if (!rulesByInstitution.TryGetValue(doctorInstitutionId, out var rules))
                 return false;
 
-            var existing = appointmentsByInstitution.TryGetValue(doctorInstitutionId, out var apps)
+            IReadOnlyList<Appointment> existing = appointmentsByInstitution.TryGetValue(doctorInstitutionId, out var apps)
                 ? apps
-                : new List<Appointment>();
+                : Array.Empty<Appointment>();
 
-            foreach (var rule in rules)
-            {
-                var slotDuration = TimeSpan.FromMinutes(rule.SlotDurationMinutes);
-                var cursor = rule.StartTime;
-                while (cursor + slotDuration <= rule.EndTime)
-                {
-                    var slotStart = cursor;
-                    var slotEnd = cursor + slotDuration;
-                    var overlaps = existing.Any(a =>
-                        a.StartTime < slotEnd &&
-                        slotStart < a.EndTime);
-                    if (!overlaps)
-                    {
-                        return true;
-                    }
-                    cursor += slotDuration;
-                }
-            }
-
-            return false;
+            return new AvailableAppointmentSlots(date, rules, existing, DirectoryPolicy).Any();
         }
 
         return list
@@ -365,45 +347,17 @@ public class AppointmentService : IAppointmentService
                 a.Status == "Confirmed")
             .ToListAsync(ct);
 
-        var slots = new List<AvailableSlotDto>();
-        var nowLocal = DateTime.Now;
-
-        foreach (var rule in rules)
-        {
-            var slotDuration = TimeSpan.FromMinutes(rule.SlotDurationMinutes);
-            var cursor = rule.StartTime;
-            while (cursor + slotDuration <= rule.EndTime)
+        var slots = new AvailableAppointmentSlots(date, rules, existing, new BookableSlotPolicy(DateTime.Now));
+        return slots
+            .OrderBy(slot => slot.StartTime)
+            .Select(slot => new AvailableSlotDto
             {
-                var slotStart = cursor;
-                var slotEnd = cursor + slotDuration;
-
-                // Excludem sloturile din trecut (pentru ziua curentă, în ora locală a aplicației)
-                var slotStartLocal = date.ToDateTime(TimeOnly.FromTimeSpan(slotStart));
-                if (slotStartLocal <= nowLocal)
-                {
-                    cursor += slotDuration;
-                    continue;
-                }
-
-                var overlaps = existing.Any(a =>
-                    a.StartTime < slotEnd &&
-                    slotStart < a.EndTime);
-                if (!overlaps)
-                {
-                    slots.Add(new AvailableSlotDto
-                    {
-                        Date = date,
-                        StartTime = slotStart,
-                        EndTime = slotEnd,
-                        Label = $"{slotStart:hh\\:mm} - {slotEnd:hh\\:mm}"
-                    });
-                }
-
-                cursor += slotDuration;
-            }
-        }
-
-        return slots.OrderBy(s => s.StartTime).ToList();
+                Date = slot.Date,
+                StartTime = slot.StartTime,
+                EndTime = slot.EndTime,
+                Label = $"{slot.StartTime:hh\\:mm} - {slot.EndTime:hh\\:mm}"
+            })
+            .ToList();
     }
 
     public async Task<AppointmentDto> CreateAppointmentAsync(Guid patientUserId, AppointmentCreateRequest request, CancellationToken ct = default)
@@ -576,49 +530,8 @@ public class AppointmentService : IAppointmentService
         }).ToList();
     }
 
-    public async Task CancelByPatientAsync(Guid patientUserId, Guid appointmentId, string? reason, CancellationToken ct = default)
-    {
-        var now = DateTime.UtcNow;
-
-        var appointment = await _db.Appointments.FirstOrDefaultAsync(a => a.Id == appointmentId, ct)
-                          ?? throw new InvalidOperationException("Programarea nu a fost găsită.");
-
-        if (appointment.PatientUserId != patientUserId)
-        {
-            throw new InvalidOperationException("Nu poți anula o programare care nu îți aparține.");
-        }
-
-        if (appointment.Status != "Confirmed")
-        {
-            throw new InvalidOperationException("Doar programările confirmate pot fi anulate de pacient.");
-        }
-
-        var nowLocal = DateTime.Now;
-        var startLocal = appointment.AppointmentDate.ToDateTime(TimeOnly.FromTimeSpan(appointment.StartTime));
-        if (startLocal <= nowLocal)
-        {
-            throw new InvalidOperationException("Nu poți anula o programare din trecut.");
-        }
-
-        appointment.Status = "CancelledByPatient";
-        appointment.CancelledAtUtc = now;
-        appointment.CancellationReason = reason;
-        appointment.UpdatedAtUtc = now;
-
-        await _db.SaveChangesAsync(ct);
-
-        await _audit.LogAsync(new AuditEventCreate
-        {
-            TimestampUtc = now,
-            Action = "APPOINTMENT_CANCELLED_BY_PATIENT",
-            ActorUserId = patientUserId,
-            ActorRole = "Patient",
-            PatientUserId = appointment.PatientUserId,
-            EntityType = nameof(Appointment),
-            EntityId = appointment.Id,
-            MetadataJson = JsonSerializer.Serialize(new { reason })
-        });
-    }
+    public Task CancelByPatientAsync(Guid patientUserId, Guid appointmentId, string? reason, CancellationToken ct = default) =>
+        new CancelByPatientTransition(_db, _audit, reason).ExecuteAsync(patientUserId, appointmentId, ct);
 
     public async Task<IReadOnlyList<DoctorAppointmentListItemDto>> GetDoctorAppointmentsAsync(Guid doctorUserId, string? scope, CancellationToken ct = default)
     {
@@ -668,94 +581,9 @@ public class AppointmentService : IAppointmentService
         }).ToList();
     }
 
-    public async Task CompleteByDoctorAsync(Guid doctorUserId, Guid appointmentId, CancellationToken ct = default)
-    {
-        var doctor = await _db.DoctorProfiles.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == doctorUserId, ct)
-                     ?? throw new InvalidOperationException("Profilul doctorului nu a fost găsit.");
+    public Task CompleteByDoctorAsync(Guid doctorUserId, Guid appointmentId, CancellationToken ct = default) =>
+        new CompleteByDoctorTransition(_db, _audit).ExecuteAsync(doctorUserId, appointmentId, ct);
 
-        var institutionIds = await _db.DoctorInstitutions
-            .AsNoTracking()
-            .Where(di => di.DoctorProfileId == doctor.Id && di.IsActive)
-            .Select(di => di.Id)
-            .ToListAsync(ct);
-
-        var appointment = await _db.Appointments.FirstOrDefaultAsync(a => a.Id == appointmentId, ct)
-                          ?? throw new InvalidOperationException("Programarea nu a fost găsită.");
-
-        if (!institutionIds.Contains(appointment.DoctorInstitutionId))
-        {
-            throw new InvalidOperationException("Nu poți modifica o programare care nu îți aparține.");
-        }
-
-        if (appointment.Status != "Confirmed")
-        {
-            throw new InvalidOperationException("Doar programările confirmate pot fi marcate ca finalizate.");
-        }
-
-        appointment.Status = "Completed";
-        appointment.UpdatedAtUtc = DateTime.UtcNow;
-
-        await _db.SaveChangesAsync(ct);
-
-        await _audit.LogAsync(new AuditEventCreate
-        {
-            TimestampUtc = DateTime.UtcNow,
-            Action = "APPOINTMENT_COMPLETED_BY_DOCTOR",
-            ActorUserId = doctorUserId,
-            ActorRole = "Doctor",
-            PatientUserId = appointment.PatientUserId,
-            EntityType = nameof(Appointment),
-            EntityId = appointment.Id
-        });
-    }
-
-    public async Task CancelByDoctorAsync(Guid doctorUserId, Guid appointmentId, string? reason, CancellationToken ct = default)
-    {
-        var doctor = await _db.DoctorProfiles.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == doctorUserId, ct)
-                     ?? throw new InvalidOperationException("Profilul doctorului nu a fost găsit.");
-
-        var institutionIds = await _db.DoctorInstitutions
-            .AsNoTracking()
-            .Where(di => di.DoctorProfileId == doctor.Id && di.IsActive)
-            .Select(di => di.Id)
-            .ToListAsync(ct);
-
-        var appointment = await _db.Appointments.FirstOrDefaultAsync(a => a.Id == appointmentId, ct)
-                          ?? throw new InvalidOperationException("Programarea nu a fost găsită.");
-
-        if (!institutionIds.Contains(appointment.DoctorInstitutionId))
-        {
-            throw new InvalidOperationException("Nu poți modifica o programare care nu îți aparține.");
-        }
-
-        if (appointment.Status == "Completed")
-        {
-            throw new InvalidOperationException("Nu poți anula o programare deja finalizată.");
-        }
-
-        if (appointment.Status == "CancelledByPatient" || appointment.Status == "CancelledByDoctor")
-        {
-            throw new InvalidOperationException("Programarea este deja anulată.");
-        }
-
-        appointment.Status = "CancelledByDoctor";
-        appointment.CancelledAtUtc = DateTime.UtcNow;
-        appointment.CancellationReason = reason;
-        appointment.UpdatedAtUtc = DateTime.UtcNow;
-
-        await _db.SaveChangesAsync(ct);
-
-        await _audit.LogAsync(new AuditEventCreate
-        {
-            TimestampUtc = DateTime.UtcNow,
-            Action = "APPOINTMENT_CANCELLED_BY_DOCTOR",
-            ActorUserId = doctorUserId,
-            ActorRole = "Doctor",
-            PatientUserId = appointment.PatientUserId,
-            EntityType = nameof(Appointment),
-            EntityId = appointment.Id,
-            MetadataJson = JsonSerializer.Serialize(new { reason })
-        });
-    }
+    public Task CancelByDoctorAsync(Guid doctorUserId, Guid appointmentId, string? reason, CancellationToken ct = default) =>
+        new CancelByDoctorTransition(_db, _audit, reason).ExecuteAsync(doctorUserId, appointmentId, ct);
 }
-

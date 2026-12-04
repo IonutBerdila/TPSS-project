@@ -167,12 +167,9 @@ export const RecordPage: React.FC = () => {
       setRecord(updated);
       toast.success(t('record.toastSaved'));
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string; title?: string } }; message?: string })?.response?.data
-          ?.message ||
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.title ||
-        (err as { message?: string })?.message ||
-        t('record.errSave');
+      const error = err as { response?: { data?: { message?: string; title?: string } }; message?: string } | undefined;
+      const data = error?.response?.data;
+      const msg = data?.message || data?.title || error?.message || t('record.errSave');
       toast.error(msg);
     } finally {
       setSaving(false);

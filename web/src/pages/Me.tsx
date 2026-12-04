@@ -32,7 +32,7 @@ export const Me: React.FC = () => {
             </div>
           </div>
 
-          {user.profile && (
+          {Boolean(user.profile) && (
             <div>
               <div className="text-xs uppercase tracking-wider text-slate-500 mb-1">Profil</div>
               <div className="text-sm text-slate-600">

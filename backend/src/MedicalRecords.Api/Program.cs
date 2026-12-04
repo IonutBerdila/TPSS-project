@@ -38,6 +38,7 @@ using MedicalRecords.Infrastructure.Pharmacy;
 using MedicalRecords.Infrastructure.Prescriptions;
 using MedicalRecords.Infrastructure.Records;
 using MedicalRecords.Infrastructure.ShareToken;
+using Microsoft.Extensions.Options;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -139,19 +140,34 @@ builder.Services.AddScoped<IAuditService, AuditService>();
 builder.Services.AddScoped<IAdminService, AdminService>();
 builder.Services.AddScoped<IApprovalGuard, ApprovalGuard>();
 builder.Services.AddScoped<IConsentService, ConsentService>();
+builder.Services.AddScoped<IDoctorPatientAccess, DoctorPatientAccessChain>();
 builder.Services.AddScoped<IMedicalRecordService, MedicalRecordService>();
 builder.Services.AddScoped<IMedicalEntryService, MedicalEntryService>();
 builder.Services.AddScoped<IPrescriptionService, PrescriptionService>();
 builder.Services.AddScoped<IShareTokenService, ShareTokenService>();
 builder.Services.AddScoped<IPharmacyService, PharmacyService>();
+builder.Services.AddScoped<PharmacyFacade>();
 builder.Services.AddScoped<IAppointmentService, AppointmentService>();
+builder.Services.AddScoped<AppointmentCommandDispatcher>();
 builder.Services.AddScoped<IMetadataService, MetadataService>();
 builder.Services.AddScoped<IMetadataService, MetadataService>();
 
 // AI Medical Summary (OpenAI) – configurare + client HTTP tipizat + serviciu
 builder.Services.Configure<AiSummaryOptions>(
     builder.Configuration.GetSection(AiSummaryOptions.SectionName));
-builder.Services.AddHttpClient<IAiCompletionClient, OpenAiCompletionClient>();
+builder.Services.AddHttpClient<OpenAiCompletionClientFactory>().RemoveAllLoggers();
+builder.Services.AddScoped<DemoAiCompletionClientFactory>();
+builder.Services.AddScoped<IAiCompletionClient>(services =>
+{
+    var provider = services.GetRequiredService<IOptions<AiSummaryOptions>>().Value.Provider;
+    AiCompletionClientFactory factory = provider switch
+    {
+        AiCompletionProvider.OpenAi => services.GetRequiredService<OpenAiCompletionClientFactory>(),
+        AiCompletionProvider.Demo => services.GetRequiredService<DemoAiCompletionClientFactory>(),
+        _ => throw new InvalidOperationException("Furnizorul de completări AI nu este acceptat.")
+    };
+    return factory.Create();
+});
 builder.Services.AddScoped<IAiSummaryService, AiSummaryService>();
 
 // AI Patient Navigation Assistant – reutilizează clientul OpenAI de mai sus

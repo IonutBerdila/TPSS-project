@@ -1,10 +1,10 @@
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
-using MedicalRecords.Application.Admin;
 using MedicalRecords.Application.AiSummary;
 using MedicalRecords.Application.Entries;
 using MedicalRecords.Application.Prescriptions;
 using MedicalRecords.Application.Records;
+using MedicalRecords.Api.Middleware;
 using MedicalRecords.Infrastructure.AiSummary;
 using MedicalRecords.Infrastructure.Auth;
 using MedicalRecords.Infrastructure.Consent;
@@ -16,13 +16,13 @@ namespace MedicalRecords.Api.Controllers;
 [ApiController]
 [Route("api/patients")]
 [Authorize(Roles = "Doctor")]
+[DoctorApprovalDenied]
 public class PatientsController : ControllerBase
 {
     private readonly IMedicalRecordService _recordService;
     private readonly IMedicalEntryService _entryService;
     private readonly IPrescriptionService _prescriptionService;
     private readonly IAiSummaryService _aiSummaryService;
-    private readonly IApprovalGuard _approvalGuard;
     private readonly ILogger<PatientsController> _logger;
 
     public PatientsController(
@@ -30,14 +30,12 @@ public class PatientsController : ControllerBase
         IMedicalEntryService entryService,
         IPrescriptionService prescriptionService,
         IAiSummaryService aiSummaryService,
-        IApprovalGuard approvalGuard,
         ILogger<PatientsController> logger)
     {
         _recordService = recordService;
         _entryService = entryService;
         _prescriptionService = prescriptionService;
         _aiSummaryService = aiSummaryService;
-        _approvalGuard = approvalGuard;
         _logger = logger;
     }
 
@@ -54,15 +52,6 @@ public class PatientsController : ControllerBase
     {
         var doctorUserId = GetCurrentUserId();
         if (doctorUserId == null) return Unauthorized();
-        
-        try
-        {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
         
         try
         {
@@ -85,15 +74,6 @@ public class PatientsController : ControllerBase
         
         try
         {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
-        
-        try
-        {
             var result = await _recordService.GetPatientRecordForDoctorAsync(doctorUserId.Value, patientUserId);
             return Ok(result);
         }
@@ -110,15 +90,6 @@ public class PatientsController : ControllerBase
     {
         var doctorUserId = GetCurrentUserId();
         if (doctorUserId == null) return Unauthorized();
-        
-        try
-        {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
         
         try
         {
@@ -145,15 +116,6 @@ public class PatientsController : ControllerBase
 
         try
         {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
-
-        try
-        {
             var result = await _prescriptionService.GetPrescriptionsForPatientAsync(doctorUserId.Value, patientUserId);
             return Ok(result);
         }
@@ -170,15 +132,6 @@ public class PatientsController : ControllerBase
     {
         var doctorUserId = GetCurrentUserId();
         if (doctorUserId == null) return Unauthorized();
-        
-        try
-        {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
         
         try
         {
@@ -199,15 +152,6 @@ public class PatientsController : ControllerBase
     {
         var doctorUserId = GetCurrentUserId();
         if (doctorUserId == null) return Unauthorized();
-
-        try
-        {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
 
         try
         {
@@ -234,15 +178,6 @@ public class PatientsController : ControllerBase
     {
         var doctorUserId = GetCurrentUserId();
         if (doctorUserId == null) return Unauthorized();
-
-        try
-        {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
 
         try
         {
@@ -306,15 +241,6 @@ public class PatientsController : ControllerBase
 
         try
         {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
-
-        try
-        {
             var result = await _prescriptionService.IssueDraftAsync(doctorUserId.Value, patientUserId, prescriptionId, request);
             return Ok(result);
         }
@@ -360,6 +286,35 @@ public class PatientsController : ControllerBase
         }
     }
 
+    [HttpPost("{patientUserId:guid}/prescriptions/{prescriptionId:guid}/duplicate")]
+    [ProducesResponseType(typeof(PrescriptionDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DuplicatePatientPrescriptionDraft(Guid patientUserId, Guid prescriptionId)
+    {
+        var doctorUserId = GetCurrentUserId();
+        if (doctorUserId == null) return Unauthorized();
+
+        try
+        {
+            var result = await _prescriptionService.DuplicateDraftAsync(doctorUserId.Value, patientUserId, prescriptionId);
+            return CreatedAtAction(nameof(GetPatientPrescription), new { patientUserId, prescriptionId = result.Id }, result);
+        }
+        catch (ConsentDeniedException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound(new { message = "Prescripția nu a fost găsită." });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+    }
+
     [HttpDelete("{patientUserId:guid}/prescriptions/{prescriptionId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -369,15 +324,6 @@ public class PatientsController : ControllerBase
     {
         var doctorUserId = GetCurrentUserId();
         if (doctorUserId == null) return Unauthorized();
-
-        try
-        {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
 
         try
         {
@@ -400,7 +346,7 @@ public class PatientsController : ControllerBase
 
     /// <summary>
     /// Generează un rezumat medical asistat de AI pentru pacient.
-    /// Operația apelează OpenAI, consumă tokeni și creează un eveniment de audit,
+    /// Operația cere o completare de la furnizorul AI configurat și creează un eveniment de audit,
     /// de aceea este expusă ca POST. Doar pentru medici cu consimțământ activ.
     /// Rezumatul sintetizează datele existente; nu oferă diagnostic sau tratament.
     /// </summary>
@@ -413,15 +359,6 @@ public class PatientsController : ControllerBase
     {
         var doctorUserId = GetCurrentUserId();
         if (doctorUserId == null) return Unauthorized();
-
-        try
-        {
-            await _approvalGuard.EnsureApprovedAsync(doctorUserId.Value, "Doctor");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
-        }
 
         try
         {

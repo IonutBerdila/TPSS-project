@@ -37,4 +37,13 @@ API-ul ascultă pe `http://localhost:5120`. Verificarea rapidă este la [`/api/h
 ## Configurare opțională
 
 - Pentru a crea un administrator local la pornirea în Development, setează `Admin:Email` și `Admin:Password` cu `dotnet user-secrets set --project backend/src/MedicalRecords.Api`, apoi repornește API-ul.
-- Pentru o demonstrație AI cu date fictive, configurează o cheie de curs proprie prin `Ai:ApiKey` în User Secrets, apoi repornește API-ul.
+- Furnizorul AI implicit este OpenAI. Pentru a-l folosi cu date fictive, configurează `Ai:ApiKey` în User Secrets, apoi repornește API-ul.
+
+## Demonstrație AI locală
+
+```powershell
+$env:Ai__Provider = 'Demo'
+dotnet run --project backend/src/MedicalRecords.Api --launch-profile http
+```
+
+Modul `Demo` afișează răspunsuri fixe, marcate ca demonstrative, în asistentul pacientului și în rezumatul medicului. Funcționează fără cheie API și fără apeluri externe. Drepturile de acces și condițiile normale ale fiecărui flux se aplică și în modul demo. Înlătură variabila `Ai__Provider` din sesiunea PowerShell și repornește API-ul pentru a reveni la furnizorul implicit.

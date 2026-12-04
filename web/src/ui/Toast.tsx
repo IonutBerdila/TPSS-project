@@ -15,10 +15,10 @@ export const ToastHost: React.FC = () => (
         background: '#fff'
       },
       success: {
-        iconTheme: { primary: '#0d9488' }
+        iconTheme: { primary: '#0d9488', secondary: '#fff' }
       },
       error: {
-        iconTheme: { primary: '#dc2626' }
+        iconTheme: { primary: '#dc2626', secondary: '#fff' }
       }
     }}
   />

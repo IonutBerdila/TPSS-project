@@ -1,6 +1,5 @@
 using MedicalRecords.Application.Records;
 using MedicalRecords.Domain.Entities;
-using MedicalRecords.Infrastructure.Consent;
 using MedicalRecords.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using MedicalRecords.Application.Consent;
@@ -10,12 +9,12 @@ namespace MedicalRecords.Infrastructure.Records;
 public class MedicalRecordService : IMedicalRecordService
 {
     private readonly AppDbContext _db;
-    private readonly IConsentService _consentService;
+    private readonly IDoctorPatientAccess _doctorPatientAccess;
 
-    public MedicalRecordService(AppDbContext db, IConsentService consentService)
+    public MedicalRecordService(AppDbContext db, IDoctorPatientAccess doctorPatientAccess)
     {
         _db = db;
-        _consentService = consentService;
+        _doctorPatientAccess = doctorPatientAccess;
     }
 
     public async Task<MedicalRecordDto> GetMyRecordAsync(Guid userId)
@@ -85,9 +84,7 @@ public class MedicalRecordService : IMedicalRecordService
 
     public async Task<MedicalRecordDto> GetPatientRecordForDoctorAsync(Guid doctorUserId, Guid patientUserId)
     {
-        var hasAccess = await _consentService.HasActiveAccessAsync(patientUserId, doctorUserId);
-        if (!hasAccess)
-            throw new ConsentDeniedException();
+        await _doctorPatientAccess.EnsureAsync(doctorUserId, patientUserId);
 
         var record = await _db.MedicalRecords.AsNoTracking().FirstOrDefaultAsync(r => r.PatientUserId == patientUserId);
         if (record == null)

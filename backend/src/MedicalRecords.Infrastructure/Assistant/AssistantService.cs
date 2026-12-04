@@ -13,7 +13,7 @@ namespace MedicalRecords.Infrastructure.Assistant;
 
 /// <summary>
 /// Asistent de navigare medicală pentru pacienți.
-/// Reutilizează integrarea OpenAI din AI Summary (<see cref="IAiCompletionClient"/>).
+/// Reutilizează clientul de completări din AI Summary (<see cref="IAiCompletionClient"/>).
 /// Sintetizează orientare generală și mapează specialitățile sugerate la doctori reali;
 /// nu pune diagnostice și nu recomandă tratamente.
 /// </summary>
@@ -90,10 +90,7 @@ public class AssistantService : IAssistantService
         {
             throw new AiSummaryUnavailableException("Funcția de asistent AI este dezactivată.");
         }
-        if (string.IsNullOrWhiteSpace(_aiOptions.ApiKey))
-        {
-            throw new AiSummaryUnavailableException("Cheia API OpenAI nu este configurată.");
-        }
+        _aiClient.EnsureConfigured();
 
         // 2. Validare + limitarea intrării.
         if (request == null || string.IsNullOrWhiteSpace(request.Message))
@@ -111,8 +108,9 @@ public class AssistantService : IAssistantService
         var systemPrompt = BuildSystemPrompt(specialties);
         var userPrompt = BuildUserPrompt(history, message);
 
-        // 5. Apelăm modelul prin clientul OpenAI existent.
-        var raw = await _aiClient.CompleteAsync(systemPrompt, userPrompt, cancellationToken);
+        // 5. Apelăm furnizorul de completări.
+        var raw = await _aiClient.CompleteAsync(
+            AiCompletionPurpose.PatientNavigation, systemPrompt, userPrompt, cancellationToken);
 
         // 6. Parsăm răspunsul și îl post-procesăm în siguranță.
         var parsed = ParseModelOutput(raw);
@@ -242,9 +240,9 @@ public class AssistantService : IAssistantService
                 ClarificationQuestions: GetStringArray(root, "clarificationQuestions"),
                 ShouldSeekUrgentCare: root.TryGetProperty("shouldSeekUrgentCare", out var urgentEl) && ReadBool(urgentEl));
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            _logger.LogWarning(ex, "Răspunsul asistentului nu a putut fi parsat ca JSON; se folosește textul brut.");
+            _logger.LogWarning("Răspunsul asistentului nu a putut fi parsat ca JSON; se folosește textul brut.");
             return new ParsedOutput(raw.Trim(), null, Array.Empty<string>(), Array.Empty<string>(), false);
         }
     }

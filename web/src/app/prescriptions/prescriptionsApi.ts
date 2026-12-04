@@ -51,6 +51,16 @@ export async function issuePrescriptionDraft(
   return data;
 }
 
+export async function duplicatePrescriptionDraft(
+  patientUserId: string,
+  prescriptionId: string
+): Promise<PrescriptionDto> {
+  const { data } = await http.post<PrescriptionDto>(
+    `/api/patients/${patientUserId}/prescriptions/${prescriptionId}/duplicate`
+  );
+  return data;
+}
+
 export async function deletePrescriptionDraft(patientUserId: string, prescriptionId: string): Promise<void> {
   await http.delete(`/api/patients/${patientUserId}/prescriptions/${prescriptionId}`);
 }

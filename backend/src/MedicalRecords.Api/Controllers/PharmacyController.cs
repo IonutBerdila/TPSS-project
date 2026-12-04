@@ -1,7 +1,7 @@
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
-using MedicalRecords.Application.Admin;
 using MedicalRecords.Application.Pharmacy;
+using MedicalRecords.Domain.Entities;
 using MedicalRecords.Application.ShareToken;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.RateLimiting;
@@ -16,18 +16,11 @@ namespace MedicalRecords.Api.Controllers;
 [Authorize(Roles = "Pharmacy")]
 public class PharmacyController : ControllerBase
 {
-    private readonly IShareTokenService _shareTokenService;
-    private readonly IPharmacyService _pharmacyService;
-    private readonly IApprovalGuard _approvalGuard;
+    private readonly PharmacyFacade _pharmacy;
 
-    public PharmacyController(
-        IShareTokenService shareTokenService, 
-        IPharmacyService pharmacyService,
-        IApprovalGuard approvalGuard)
+    public PharmacyController(PharmacyFacade pharmacy)
     {
-        _shareTokenService = shareTokenService;
-        _pharmacyService = pharmacyService;
-        _approvalGuard = approvalGuard;
+        _pharmacy = pharmacy;
     }
 
     private Guid? GetCurrentUserId()
@@ -46,23 +39,19 @@ public class PharmacyController : ControllerBase
     {
         var pharmacyUserId = GetCurrentUserId();
         if (pharmacyUserId == null) return Unauthorized();
-        
+
         try
         {
-            await _approvalGuard.EnsureApprovedAsync(pharmacyUserId.Value, "Pharmacy");
+            var result = await _pharmacy.VerifyAsync(pharmacyUserId.Value, request?.Token);
+            return Ok(result);
         }
         catch (UnauthorizedAccessException ex)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
         }
-        
-        if (request?.Token == null)
-            return BadRequest(new { message = "Token lipsă." });
-
-        try
+        catch (ArgumentException ex)
         {
-            var result = await _shareTokenService.VerifyShareTokenAsync(pharmacyUserId.Value, request.Token.Trim());
-            return Ok(result);
+            return BadRequest(new { message = ex.Message });
         }
         catch (ShareTokenInvalidException ex)
         {
@@ -82,23 +71,19 @@ public class PharmacyController : ControllerBase
     {
         var pharmacyUserId = GetCurrentUserId();
         if (pharmacyUserId == null) return Unauthorized();
-        
+
         try
         {
-            await _approvalGuard.EnsureApprovedAsync(pharmacyUserId.Value, "Pharmacy");
+            var result = await _pharmacy.OpenSessionAsync(pharmacyUserId.Value, request?.Token);
+            return Ok(result);
         }
         catch (UnauthorizedAccessException ex)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
         }
-        
-        if (request?.Token == null)
-            return BadRequest(new { message = "Token lipsă." });
-
-        try
+        catch (ArgumentException ex)
         {
-            var result = await _shareTokenService.VerifyShareTokenV2Async(pharmacyUserId.Value, request.Token.Trim());
-            return Ok(result);
+            return BadRequest(new { message = ex.Message });
         }
         catch (ShareTokenInvalidException ex)
         {
@@ -125,26 +110,22 @@ public class PharmacyController : ControllerBase
 
         try
         {
-            await _approvalGuard.EnsureApprovedAsync(pharmacyUserId.Value, "Pharmacy");
+            var result = await _pharmacy.DispenseAsync(pharmacyUserId.Value, request?.VerificationId ?? Guid.Empty, request?.PrescriptionItemIds);
+            return Ok(result);
         }
         catch (UnauthorizedAccessException ex)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
         }
-
-        if (request?.PrescriptionItemIds == null || request.PrescriptionItemIds.Count == 0)
-            return BadRequest(new { message = "Selectați cel puțin un medicament de eliberat." });
-
-        try
+        catch (ArgumentException ex)
         {
-            var result = await _pharmacyService.DispensePrescriptionItemsAsync(pharmacyUserId.Value, request.VerificationId, request.PrescriptionItemIds);
-            return Ok(result);
+            return BadRequest(new { message = ex.Message });
         }
         catch (PharmacySessionInvalidException ex)
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (PrescriptionItemAlreadyDispensedException ex)
+        catch (Exception ex) when (ex is PrescriptionItemAlreadyDispensedException or PrescriptionLifecycleException)
         {
             return StatusCode(StatusCodes.Status409Conflict, new { message = ex.Message });
         }

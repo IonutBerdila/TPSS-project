@@ -152,8 +152,7 @@ public class ConsentService : IConsentService
                                    && (
                                        (profile.FullName != null &&
                                         profile.FullName.ToLower().Contains(normalized)) ||
-                                       (user.Email != null &&
-                                        user.Email.ToLower().Contains(normalized))
+                                       (user.Email ?? string.Empty).ToLower().Contains(normalized)
                                    )
                              orderby profile.FullName
                              select new DoctorLookupDto

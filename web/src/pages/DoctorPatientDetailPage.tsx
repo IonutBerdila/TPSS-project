@@ -16,7 +16,9 @@ import {
   updatePrescriptionDraft,
   issuePrescriptionDraft,
   deletePrescriptionDraft,
+  duplicatePrescriptionDraft,
 } from "../app/prescriptions/prescriptionsApi";
+import { useAuth } from "../app/auth/AuthContext";
 import { generateAiSummary } from "../app/aiSummary/aiSummaryApi";
 import type { MedicalRecordDto } from "../app/records/types";
 import type { MedicalEntryDto } from "../app/entries/types";
@@ -79,7 +81,7 @@ const buildEndOfDay = (day: Date): Date =>
   new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 0, 0);
 
 const EMPTY_GUID = "00000000-0000-0000-0000-000000000000";
-function hasRecordData(r: MedicalRecordDto | null): boolean {
+function hasRecordData(r: MedicalRecordDto | null): r is MedicalRecordDto {
   if (!r) return false;
   if (r.id === EMPTY_GUID || !r.id) return false;
   return true;
@@ -87,6 +89,7 @@ function hasRecordData(r: MedicalRecordDto | null): boolean {
 
 export const DoctorPatientDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const patientUserId = id ?? "";
@@ -210,6 +213,7 @@ export const DoctorPatientDetailPage: React.FC = () => {
 
   const [submittingEntry, setSubmittingEntry] = useState(false);
   const [submittingPrescription, setSubmittingPrescription] = useState(false);
+  const [duplicatingDraftId, setDuplicatingDraftId] = useState<string | null>(null);
   const [editingPrescriptionId, setEditingPrescriptionId] = useState<
     string | null
   >(null);
@@ -468,6 +472,28 @@ export const DoctorPatientDetailPage: React.FC = () => {
         e.message ||
         "Eroare la încărcare draft";
       toast.error(msg);
+    }
+  };
+
+  const handleDuplicateDraft = async (prescriptionId: string) => {
+    if (!patientUserId || duplicatingDraftId) return;
+
+    setDuplicatingDraftId(prescriptionId);
+    try {
+      const copy = await duplicatePrescriptionDraft(patientUserId, prescriptionId);
+      setPrescriptions((current) => [copy, ...current]);
+      toast.success("Ciorna a fost duplicată.");
+    } catch (err: unknown) {
+      const apiError = err as {
+        response?: { data?: { message?: string; detail?: string } };
+      };
+      toast.error(
+        apiError.response?.data?.message ||
+        apiError.response?.data?.detail ||
+        "Ciorna nu a putut fi duplicată."
+      );
+    } finally {
+      setDuplicatingDraftId(null);
     }
   };
 
@@ -1368,6 +1394,18 @@ export const DoctorPatientDetailPage: React.FC = () => {
                           >
                             Editează draft
                           </Button>
+                          {p.doctorUserId === user?.userId && (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              className="text-sm"
+                              onClick={() => handleDuplicateDraft(p.id)}
+                              loading={duplicatingDraftId === p.id}
+                              disabled={duplicatingDraftId !== null}
+                            >
+                              Duplică draft
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             variant="ghost"

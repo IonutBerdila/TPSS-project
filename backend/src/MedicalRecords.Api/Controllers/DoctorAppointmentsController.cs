@@ -12,10 +12,12 @@ namespace MedicalRecords.Api.Controllers;
 public class DoctorAppointmentsController : ControllerBase
 {
     private readonly IAppointmentService _appointments;
+    private readonly AppointmentCommandDispatcher _commands;
 
-    public DoctorAppointmentsController(IAppointmentService appointments)
+    public DoctorAppointmentsController(IAppointmentService appointments, AppointmentCommandDispatcher commands)
     {
         _appointments = appointments;
+        _commands = commands;
     }
 
     private Guid GetCurrentUserId()
@@ -43,7 +45,7 @@ public class DoctorAppointmentsController : ControllerBase
     public async Task<IActionResult> Complete(Guid id, CancellationToken ct)
     {
         var doctorUserId = GetCurrentUserId();
-        await _appointments.CompleteByDoctorAsync(doctorUserId, id, ct);
+        await _commands.DispatchAsync(new CompleteDoctorAppointmentCommand(doctorUserId, id), ct);
         return NoContent();
     }
 
@@ -57,7 +59,7 @@ public class DoctorAppointmentsController : ControllerBase
     public async Task<IActionResult> Cancel(Guid id, [FromBody] DoctorCancelRequest request, CancellationToken ct)
     {
         var doctorUserId = GetCurrentUserId();
-        await _appointments.CancelByDoctorAsync(doctorUserId, id, request.Reason, ct);
+        await _commands.DispatchAsync(new CancelDoctorAppointmentCommand(doctorUserId, id, request.Reason), ct);
         return NoContent();
     }
 }

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../ui/PageHeader';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
+import { Skeleton } from '../ui/Skeleton';
 import { getAdminDashboard } from '../app/admin/adminApi';
 import type { AdminDashboardResponse } from '../app/admin/types';
 
@@ -43,7 +44,7 @@ export const AdminPage: React.FC = () => {
       {loading && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[1, 2, 3, 4].map((i) => (
-            <Card key={i} className="h-24 animate-pulse rounded-xl bg-slate-100" />
+            <Skeleton key={i} className="h-24 rounded-xl" />
           ))}
         </div>
       )}

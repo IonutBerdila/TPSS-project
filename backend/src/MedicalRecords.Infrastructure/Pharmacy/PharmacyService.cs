@@ -51,12 +51,16 @@ public class PharmacyService : IPharmacyService
             .Where(i => distinctIds.Contains(i.Id))
             .ToListAsync();
 
+        if (items.Count != distinctIds.Count)
+            throw new PharmacySessionInvalidException("Unul dintre medicamentele selectate nu există.");
+
         foreach (var item in items)
         {
             if (item.Prescription.PatientUserId != session.PatientUserId)
                 throw new PharmacySessionInvalidException("Prescripția nu aparține pacientului din sesiune.");
             if (session.AllowedPrescriptionId.HasValue && session.AllowedPrescriptionId.Value != item.PrescriptionId)
                 throw new PharmacySessionInvalidException("Sesiunea nu permite această prescripție.");
+            item.Prescription.EnsureDispensable();
             if (item.Status != "Pending")
                 throw new PrescriptionItemAlreadyDispensedException($"Itemul {item.MedicationName} este deja eliberat.");
         }
@@ -71,10 +75,9 @@ public class PharmacyService : IPharmacyService
         var prescriptionIds = items.Select(i => i.PrescriptionId).Distinct().ToList();
         var prescriptions = await _db.Prescriptions.Include(p => p.Items).Where(p => prescriptionIds.Contains(p.Id)).ToListAsync();
 
-        foreach (var p in prescriptions)
+        foreach (var prescription in prescriptions)
         {
-            if (p.Items.All(i => i.Status == "Dispensed" || i.Status == "Cancelled"))
-                p.Status = "Completed";
+            prescription.CompleteIfDispensed();
         }
 
         await _db.SaveChangesAsync();
@@ -87,7 +90,7 @@ public class PharmacyService : IPharmacyService
                 Action = "PRESCRIPTION_ITEM_DISPENSED",
                 ActorUserId = pharmacyUserId,
                 ActorRole = "Pharmacy",
-                PatientUserId = items.First().Prescription.PatientUserId,
+                PatientUserId = session.PatientUserId,
                 EntityType = "PrescriptionItem",
                 EntityId = item.Id
             });
@@ -96,7 +99,9 @@ public class PharmacyService : IPharmacyService
         var allPrescriptionsForPatient = await _db.Prescriptions
             .AsNoTracking()
             .Include(p => p.Items)
-            .Where(p => p.PatientUserId == session.PatientUserId && p.Status == "Active")
+            .Where(p => p.PatientUserId == session.PatientUserId
+                && p.Status == "Active"
+                && (!session.AllowedPrescriptionId.HasValue || p.Id == session.AllowedPrescriptionId.Value))
             .OrderByDescending(p => p.CreatedAtUtc)
             .ToListAsync();
 

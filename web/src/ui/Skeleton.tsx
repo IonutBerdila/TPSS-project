@@ -2,10 +2,11 @@ import React from 'react';
 
 interface SkeletonProps {
   className?: string;
+  style?: React.CSSProperties;
 }
 
-export const Skeleton: React.FC<SkeletonProps> = ({ className = '' }) => (
-  <div className={`animate-pulse rounded-lg bg-slate-200 ${className}`} />
+export const Skeleton: React.FC<SkeletonProps> = ({ className = '', style }) => (
+  <div style={style} className={`animate-pulse rounded-lg bg-slate-200 ${className}`} />
 );
 
 export const SkeletonText: React.FC<{ lines?: number; className?: string }> = ({
